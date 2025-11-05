@@ -8,7 +8,8 @@ from pydantic import BaseModel
 from typing import List, Dict, Any, Optional
 import logging
 
-from services.model_manager_simple import model_manager
+from app.services.analysis import analysis_service
+from app.services.models import model_manager
 
 logger = logging.getLogger(__name__)
 
@@ -52,16 +53,20 @@ async def ask_question(request: QARequest):
         else:
             qa_model = model_manager.get_multilingual_qa_model()
         
+        # Truncate context if too long (model limit is usually 512 tokens)
+        max_context_length = 2000  # characters, roughly 400-500 tokens
+        context = request.context[:max_context_length] if len(request.context) > max_context_length else request.context
+        
         # Get answer from model
         result = qa_model(
             question=request.question,
-            context=request.context
+            context=context
         )
         
         # Extract supporting text (context around the answer)
         start_pos = max(0, result['start'] - 100)
-        end_pos = min(len(request.context), result['end'] + 100)
-        supporting_text = request.context[start_pos:end_pos]
+        end_pos = min(len(context), result['end'] + 100)
+        supporting_text = context[start_pos:end_pos]
         
         # Calculate metadata
         metadata = {

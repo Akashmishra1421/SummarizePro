@@ -27,9 +27,11 @@ const useAppStore = create(
       
       // Settings
       summarySettings: {
-        maxLength: 150,
-        minLength: 50,
+        maxLength: 1200,
+        minLength: 300,
         summaryType: 'comprehensive', // comprehensive, bullet_points, story
+        summaryStyle: 'comprehensive', // brief, detailed, comprehensive
+        customPrompt: '',
         language: 'en'
       },
       

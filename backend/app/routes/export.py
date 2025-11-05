@@ -282,14 +282,27 @@ async def generate_tts(request: TTSRequest):
                 slow=False if request.speed >= 1.0 else True
             )
             
+            # Save synchronously to avoid async issues
             tts.save(temp_file_path)
+            
+            # Verify file was created
+            if not os.path.exists(temp_file_path) or os.path.getsize(temp_file_path) == 0:
+                raise Exception("TTS file generation failed")
+            
+            # Define cleanup function
+            def cleanup_file():
+                try:
+                    if os.path.exists(temp_file_path):
+                        os.unlink(temp_file_path)
+                except Exception:
+                    pass  # Ignore cleanup errors
             
             # Return audio file
             return FileResponse(
                 path=temp_file_path,
                 filename="summary_audio.mp3",
                 media_type='audio/mpeg',
-                background=lambda: os.unlink(temp_file_path)
+                background=cleanup_file
             )
             
         except Exception as gtts_error:
@@ -309,11 +322,19 @@ async def generate_tts(request: TTSRequest):
                 
                 wav_path = temp_file_path.replace('.mp3', '.wav')
                 
+                # Define cleanup function for WAV file
+                def cleanup_wav_file():
+                    try:
+                        if os.path.exists(wav_path):
+                            os.unlink(wav_path)
+                    except Exception:
+                        pass  # Ignore cleanup errors
+                
                 return FileResponse(
                     path=wav_path,
                     filename="summary_audio.wav",
                     media_type='audio/wav',
-                    background=lambda: os.unlink(wav_path)
+                    background=cleanup_wav_file
                 )
                 
             except Exception as pyttsx3_error:

@@ -1,9 +1,10 @@
 import React, { useState } from 'react'
 import { motion } from 'framer-motion'
 import { Link, ExternalLink, CheckCircle, AlertCircle } from 'lucide-react'
-import { Input } from '../ui/input'
-import { Button } from '../ui/button'
 import useAppStore from '../../store/useAppStore'
+import SummarySettings from '../settings/SummarySettings'
+import { Button } from '../ui/button'
+import { Input } from '../ui/input'
 import { isValidUrl } from '../../lib/utils'
 
 const UrlInput = () => {
@@ -88,6 +89,8 @@ const UrlInput = () => {
       animate={{ opacity: 1, y: 0 }}
       className="space-y-4"
     >
+      <SummarySettings />
+      
       <div>
         <label className="text-sm font-medium mb-2 block">
           Enter article URL

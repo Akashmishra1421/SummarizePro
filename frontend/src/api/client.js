@@ -4,7 +4,7 @@ import toast from 'react-hot-toast'
 // Create axios instance with base configuration
 const apiClient = axios.create({
   baseURL: import.meta.env.VITE_API_URL || 'http://localhost:8000/api/v1',
-  timeout: 300000, // 5 minutes timeout for large files and model loading
+  timeout: 600000, // 10 minutes timeout for large documents
   headers: {
     'Content-Type': 'application/json',
   },
@@ -77,14 +77,19 @@ export const summarizeAPI = {
       formData.append('files', file)
     })
     
-    formData.append('max_length', options.maxLength || 150)
-    formData.append('min_length', options.minLength || 50)
+    formData.append('max_length', options.maxLength || 1000)  // Much higher default for detailed summaries
+    formData.append('min_length', options.minLength || 200)   // Higher minimum for comprehensive content
     formData.append('summary_type', options.summaryType || 'comprehensive')
+    formData.append('summary_style', options.summaryStyle || 'detailed')
+    if (options.customPrompt) {
+      formData.append('custom_prompt', options.customPrompt)
+    }
     
     const response = await apiClient.post('/summarize/document', formData, {
       headers: {
         'Content-Type': 'multipart/form-data',
       },
+      timeout: 900000, // 15 minutes for document processing specifically
     })
     
     return response.data

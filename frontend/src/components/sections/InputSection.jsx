@@ -1,4 +1,4 @@
-import React, { useState } from 'react'
+import React, { useState, useEffect } from 'react'
 import { motion } from 'framer-motion'
 import { FileText, Link, Youtube, Upload, Loader2 } from 'lucide-react'
 import { Card, CardContent, CardHeader, CardTitle } from '../ui/card'
@@ -13,6 +13,8 @@ import UrlInput from '../input/UrlInput'
 import YoutubeInput from '../input/YoutubeInput'
 
 const InputSection = () => {
+  const [processingStatus, setProcessingStatus] = useState('')
+  
   const {
     activeTab,
     setActiveTab,
@@ -50,6 +52,19 @@ const InputSection = () => {
 
     setLoading(true)
     setCurrentStep('processing')
+    setProcessingStatus('Processing document...')
+    
+    // Update status for large documents
+    if (activeTab === 'files' && inputContent.files.length > 0) {
+      const totalSize = inputContent.files.reduce((sum, file) => sum + file.size, 0)
+      if (totalSize > 1024 * 1024) { // > 1MB
+        setProcessingStatus('Processing large document - please wait...')
+        toast('Large document detected. This may take several minutes.', {
+          duration: 5000,
+          icon: '⏳'
+        })
+      }
+    }
 
     try {
       let result
@@ -60,7 +75,9 @@ const InputSection = () => {
             text: inputContent.text,
             max_length: summarySettings.maxLength,
             min_length: summarySettings.minLength,
-            summary_type: summarySettings.summaryType
+            summary_type: summarySettings.summaryType,
+            summary_style: summarySettings.summaryStyle,
+            custom_prompt: summarySettings.customPrompt || undefined
           })
           break
 
@@ -70,7 +87,9 @@ const InputSection = () => {
             {
               maxLength: summarySettings.maxLength,
               minLength: summarySettings.minLength,
-              summaryType: summarySettings.summaryType
+              summaryType: summarySettings.summaryType,
+              summaryStyle: summarySettings.summaryStyle,
+              customPrompt: summarySettings.customPrompt || undefined
             }
           )
           break
@@ -80,7 +99,9 @@ const InputSection = () => {
             url: inputContent.url,
             max_length: summarySettings.maxLength,
             min_length: summarySettings.minLength,
-            summary_type: summarySettings.summaryType
+            summary_type: summarySettings.summaryType,
+            summary_style: summarySettings.summaryStyle,
+            custom_prompt: summarySettings.customPrompt || undefined
           })
           break
 
@@ -89,7 +110,9 @@ const InputSection = () => {
             url: inputContent.youtubeUrl,
             max_length: summarySettings.maxLength,
             min_length: summarySettings.minLength,
-            summary_type: summarySettings.summaryType
+            summary_type: summarySettings.summaryType,
+            summary_style: summarySettings.summaryStyle,
+            custom_prompt: summarySettings.customPrompt || undefined
           })
           break
 
@@ -99,16 +122,16 @@ const InputSection = () => {
 
       setSummaryResults(result)
       setCurrentStep('results')
+      setProcessingStatus('')
+      setLoading(false) // Reset loading state on success
       toast.success('Summary generated successfully!')
 
     } catch (error) {
       console.error('Summarization error:', error)
       
-      // More specific error handling
-      if (error.code === 'ECONNABORTED') {
-        toast.error('Request timeout. The AI model may be loading or processing large content. Please try again in a few moments.')
-      } else if (error.response?.status === 500) {
-        toast.error('Server error. The AI model may be loading. Please wait a moment and try again.')
+      // Simple error handling - let the request complete naturally
+      if (error.response?.status === 500) {
+        toast.error('Server error. Please try again.')
       } else if (error.request && !error.response) {
         toast.error('Cannot connect to the backend server. Please ensure it is running on port 8000.')
       } else {
@@ -116,8 +139,8 @@ const InputSection = () => {
       }
       
       setCurrentStep('input')
-    } finally {
       setLoading(false)
+      setProcessingStatus('')
     }
   }
 
@@ -173,55 +196,6 @@ const InputSection = () => {
           {renderInputComponent()}
         </div>
 
-        {/* Summary Settings */}
-        <div className="space-y-4 p-4 bg-muted/50 rounded-lg">
-          <h4 className="font-medium text-sm">Summary Settings</h4>
-          
-          <div className="grid grid-cols-2 gap-4">
-            <div>
-              <label className="text-xs text-muted-foreground">Max Length</label>
-              <Input
-                type="number"
-                value={summarySettings.maxLength}
-                onChange={(e) => useAppStore.getState().updateSummarySettings({
-                  maxLength: parseInt(e.target.value) || 150
-                })}
-                min="50"
-                max="500"
-                className="h-8"
-              />
-            </div>
-            
-            <div>
-              <label className="text-xs text-muted-foreground">Min Length</label>
-              <Input
-                type="number"
-                value={summarySettings.minLength}
-                onChange={(e) => useAppStore.getState().updateSummarySettings({
-                  minLength: parseInt(e.target.value) || 50
-                })}
-                min="10"
-                max="200"
-                className="h-8"
-              />
-            </div>
-          </div>
-
-          <div>
-            <label className="text-xs text-muted-foreground">Summary Type</label>
-            <select
-              value={summarySettings.summaryType}
-              onChange={(e) => useAppStore.getState().updateSummarySettings({
-                summaryType: e.target.value
-              })}
-              className="w-full h-8 px-2 border border-input rounded-md bg-background text-sm"
-            >
-              <option value="comprehensive">Comprehensive</option>
-              <option value="bullet_points">Bullet Points</option>
-              <option value="story">Story Format</option>
-            </select>
-          </div>
-        </div>
 
         {/* Action Buttons */}
         <div className="space-y-2">
@@ -234,7 +208,7 @@ const InputSection = () => {
             {isLoading ? (
               <>
                 <Loader2 className="w-4 h-4 mr-2 animate-spin" />
-                Processing...
+                {processingStatus || 'Processing...'}
               </>
             ) : (
               <>
@@ -243,6 +217,16 @@ const InputSection = () => {
               </>
             )}
           </Button>
+          
+          {/* Processing Status */}
+          {isLoading && processingStatus && (
+            <div className="text-sm text-muted-foreground text-center p-2 bg-muted/50 rounded-md">
+              <div className="flex items-center justify-center space-x-2">
+                <Loader2 className="w-3 h-3 animate-spin" />
+                <span>{processingStatus}</span>
+              </div>
+            </div>
+          )}
           
           <Button
             onClick={testBackendConnection}

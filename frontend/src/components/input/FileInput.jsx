@@ -4,11 +4,12 @@ import { useDropzone } from 'react-dropzone'
 import { Upload, File, X } from 'lucide-react'
 import { Button } from '../ui/button'
 import useAppStore from '../../store/useAppStore'
+import SummarySettings from '../settings/SummarySettings'
 import { formatFileSize, getFileExtension, isValidFileType } from '../../lib/utils'
 import toast from 'react-hot-toast'
 
 const FileInput = () => {
-  const { inputContent, updateInputContent } = useAppStore()
+  const { inputContent, updateInputContent, isLoading } = useAppStore()
   const allowedTypes = ['pdf', 'docx', 'txt']
 
   const onDrop = useCallback((acceptedFiles, rejectedFiles) => {
@@ -44,7 +45,8 @@ const FileInput = () => {
       'application/vnd.openxmlformats-officedocument.wordprocessingml.document': ['.docx'],
       'text/plain': ['.txt']
     },
-    multiple: true
+    multiple: true,
+    disabled: isLoading // Disable dropzone during processing
   })
 
   const removeFile = (index) => {
@@ -63,13 +65,17 @@ const FileInput = () => {
       animate={{ opacity: 1, y: 0 }}
       className="space-y-4"
     >
+      <SummarySettings />
+      
       {/* Dropzone */}
       <div
         {...getRootProps()}
-        className={`border-2 border-dashed rounded-lg p-6 text-center cursor-pointer transition-colors ${
-          isDragActive
-            ? 'border-primary bg-primary/5'
-            : 'border-muted-foreground/25 hover:border-primary/50'
+        className={`border-2 border-dashed rounded-lg p-6 text-center transition-colors ${
+          isLoading
+            ? 'border-muted-foreground/10 bg-muted/20 cursor-not-allowed opacity-50'
+            : isDragActive
+            ? 'border-primary bg-primary/5 cursor-pointer'
+            : 'border-muted-foreground/25 hover:border-primary/50 cursor-pointer'
         }`}
       >
         <input {...getInputProps()} />

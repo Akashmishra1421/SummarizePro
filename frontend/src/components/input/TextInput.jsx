@@ -1,6 +1,7 @@
 import React from 'react'
 import { motion } from 'framer-motion'
 import useAppStore from '../../store/useAppStore'
+import SummarySettings from '../settings/SummarySettings'
 
 const TextInput = () => {
   const { inputContent, updateInputContent } = useAppStore()
@@ -11,6 +12,8 @@ const TextInput = () => {
       animate={{ opacity: 1, y: 0 }}
       className="space-y-4"
     >
+      <SummarySettings />
+      
       <div>
         <label className="text-sm font-medium mb-2 block">
           Enter your text content

@@ -293,6 +293,18 @@ const SummarySection = () => {
                 <p className="text-muted-foreground">Summary Type</p>
                 <p className="font-medium capitalize">{summaryResults.metadata.summary_type?.replace('_', ' ')}</p>
               </div>
+              {summaryResults.metadata.summary_style && (
+                <div>
+                  <p className="text-muted-foreground">Summary Style</p>
+                  <p className="font-medium capitalize">{summaryResults.metadata.summary_style}</p>
+                </div>
+              )}
+              {summaryResults.metadata.custom_prompt_used && (
+                <div>
+                  <p className="text-muted-foreground">Custom Prompt</p>
+                  <p className="font-medium">Used</p>
+                </div>
+              )}
             </div>
           </CardContent>
         </Card>

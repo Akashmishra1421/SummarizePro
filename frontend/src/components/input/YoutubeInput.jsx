@@ -4,6 +4,7 @@ import { Youtube, ExternalLink, CheckCircle, AlertCircle, Play } from 'lucide-re
 import { Input } from '../ui/input'
 import { Button } from '../ui/button'
 import useAppStore from '../../store/useAppStore'
+import SummarySettings from '../settings/SummarySettings'
 import { isYouTubeUrl } from '../../lib/utils'
 
 const YoutubeInput = () => {
@@ -108,6 +109,8 @@ const YoutubeInput = () => {
       animate={{ opacity: 1, y: 0 }}
       className="space-y-4"
     >
+      <SummarySettings />
+      
       <div>
         <label className="text-sm font-medium mb-2 block">
           Enter YouTube URL

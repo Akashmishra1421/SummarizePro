@@ -38,12 +38,12 @@ venv.bak/
 transformers_cache/
 huggingface_hub/
 
-# Environment variables
-.env
+# Environment variables (keep .env for development, ignore sensitive ones)
 .env.local
 .env.development.local
 .env.test.local
 .env.production.local
+.env.production
 
 # IDE
 .vscode/
@@ -183,3 +183,15 @@ models/
 *.tar.gz
 *.rar
 *.7z
+
+# Test files (keep only in development)
+test_*.py
+*_test.py
+
+# Uploaded/temporary files
+uploads/
+temp_files/
+
+# Model cache directories
+.transformers_cache/
+.sentence_transformers/
