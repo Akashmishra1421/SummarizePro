@@ -106,7 +106,7 @@ async def summarize_document_endpoint(
     summary_style: str = Form("comprehensive"),
     custom_prompt: Optional[str] = Form(None)
 ):
-    """Summarize documents (PDF, DOCX, TXT) using DistilBART-CNN"""
+    """Summarize documents (PDF, DOCX, TXT) using BART-Large-CNN"""
     try:
         logger.info(f"Processing {len(files)} document(s)")
         
@@ -151,11 +151,13 @@ async def summarize_document_endpoint(
         if len(combined_text.split()) < 10:
             raise HTTPException(status_code=400, detail="Extracted text too short")
         
-        # Step 2: Summarization
+        # Step 2: Summarization using BART-Large-CNN
+        logger.info(f"Using BART-Large-CNN for document summarization")
         summary = summarizer.summarize_document(
             combined_text,
             summary_style=summary_style
         )
+        logger.info(f"Document summary generated: {len(summary.split())} words")
         
         # Step 3: Analysis (optimized for large documents)
         # For large documents, limit analysis to prevent timeouts
@@ -204,8 +206,8 @@ async def summarize_url_endpoint(request: URLSummarizeRequest):
     try:
         logger.info(f"Processing URL: {request.url}")
         
-        # Step 1: Content Extraction & Preprocessing
-        url_content = await content_extractor.extract_from_url(str(request.url))
+        # Step 1: Content Extraction & Preprocessing (with 5000 word limit)
+        url_content = await content_extractor.extract_from_url(str(request.url), max_words=5000)
         
         if not url_content['content'].strip():
             raise HTTPException(status_code=400, detail="No content extracted from URL")
@@ -219,8 +221,19 @@ async def summarize_url_endpoint(request: URLSummarizeRequest):
             summary_style=request.summary_style
         )
         
-        # Step 3: Analysis
-        analysis = analysis_service.full_analysis(url_content['content'])
+        # Step 3: Full Analysis (with GPU, we can afford full analysis)
+        # Analyze full content for better results
+        analysis_text = url_content['content']
+        
+        try:
+            analysis = analysis_service.full_analysis(analysis_text)
+        except Exception as analysis_error:
+            logger.warning(f"Analysis failed, using fallback: {analysis_error}")
+            analysis = {
+                'keywords': [],
+                'topics': [],
+                'sentiment': {'label': 'neutral', 'score': 0.0}
+            }
         
         # Step 4: Metadata
         metadata = {
@@ -231,7 +244,8 @@ async def summarize_url_endpoint(request: URLSummarizeRequest):
             'content_type': 'url',
             'summary_style': request.summary_style,
             'source_url': str(request.url),
-            'source_title': url_content['title']
+            'source_title': url_content['title'],
+            'content_truncated': url_content.get('truncated', False)
         }
         
         return SummaryResponse(

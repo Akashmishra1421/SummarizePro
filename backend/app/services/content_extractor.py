@@ -19,8 +19,8 @@ class ContentExtractorService:
             'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36'
         }
     
-    async def extract_from_url(self, url: str) -> Dict[str, Any]:
-        """Extract article content from URL"""
+    async def extract_from_url(self, url: str, max_words: int = 5000) -> Dict[str, Any]:
+        """Extract article content from URL with word limit"""
         try:
             response = requests.get(url, headers=self.headers, timeout=30)
             response.raise_for_status()
@@ -28,7 +28,7 @@ class ContentExtractorService:
             soup = BeautifulSoup(response.content, 'html.parser')
             
             # Remove unwanted elements
-            for element in soup(['script', 'style', 'nav', 'footer', 'header', 'aside']):
+            for element in soup(['script', 'style', 'nav', 'footer', 'header', 'aside', 'iframe', 'noscript']):
                 element.decompose()
             
             # Extract title
@@ -41,12 +41,19 @@ class ContentExtractorService:
             # Clean text
             content_text = self._clean_text(content_text)
             
+            # Limit content length for faster processing
+            words = content_text.split()
+            if len(words) > max_words:
+                logger.info(f"Truncating content from {len(words)} to {max_words} words")
+                content_text = ' '.join(words[:max_words])
+            
             return {
                 'title': title_text,
                 'content': content_text,
                 'url': url,
                 'word_count': len(content_text.split()),
-                'char_count': len(content_text)
+                'char_count': len(content_text),
+                'truncated': len(words) > max_words
             }
         except Exception as e:
             logger.error(f"Error extracting URL content: {str(e)}")

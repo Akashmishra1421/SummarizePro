@@ -85,67 +85,109 @@ class SummarizationService:
         
         return True
 
+    # === Formatting Helper ===
+    def _format_summary(self, summary: str) -> str:
+        """Clean and format summary text for better readability"""
+        import re
+        
+        # Remove extra whitespace and normalize
+        summary = ' '.join(summary.split())
+        
+        # Fix spacing before punctuation
+        summary = re.sub(r'\s+([.,!?;:])', r'\1', summary)
+        
+        # Fix spacing after punctuation
+        summary = re.sub(r'([.,!?;:])([A-Za-z])', r'\1 \2', summary)
+        
+        # Remove multiple periods
+        summary = re.sub(r'\.{2,}', '.', summary)
+        
+        # Remove space before closing parenthesis/bracket
+        summary = re.sub(r'\s+([)\]])', r'\1', summary)
+        
+        # Add space after opening parenthesis/bracket if missing
+        summary = re.sub(r'([\[(])([A-Za-z])', r'\1 \2', summary)
+        
+        # Split into sentences properly
+        sentences = re.split(r'(?<=[.!?])\s+', summary)
+        formatted_sentences = []
+        
+        for sentence in sentences:
+            sentence = sentence.strip()
+            if sentence:
+                # Capitalize first letter of sentence
+                if len(sentence) > 0:
+                    sentence = sentence[0].upper() + sentence[1:]
+                formatted_sentences.append(sentence)
+        
+        # Join sentences with proper spacing
+        summary = ' '.join(formatted_sentences)
+        
+        # Ensure ends with proper punctuation
+        if summary and not re.search(r'[.!?]$', summary):
+            summary += '.'
+        
+        # Final cleanup
+        summary = re.sub(r'\s+', ' ', summary)  # Remove multiple spaces
+        
+        return summary.strip()
+    
     # === Core Summarization ===
     def _summarize_chunk(self, model, text: str, max_tokens: int, min_tokens: int) -> str:
+        # Optimize for speed - reduce beams and use faster settings
         result = model(
             text,
             max_length=max_tokens,
             min_length=min_tokens,
             do_sample=False,             # Deterministic for consistency
-            num_beams=6,                 # More beams for better quality
-            length_penalty=2.0,          # Encourage appropriate length
+            num_beams=2,                 # Reduced to 2 for speed (was 4)
+            length_penalty=1.5,          # Reduced penalty for speed
             early_stopping=True,
             truncation=True,
-            no_repeat_ngram_size=3,      # Prevent 3-word repetition
-            repetition_penalty=1.5       # Strong penalty against repetition
+            no_repeat_ngram_size=2,      # Reduced for speed (was 3)
+            repetition_penalty=1.2       # Reduced for speed (was 1.5)
         )
-        if isinstance(result, list) and "summary_text" in result[0]:
-            summary = result[0]["summary_text"].strip()
-            # Clean up common artifacts
-            summary = summary.replace(" . ", ". ").replace(" , ", ", ")
-            
-            # Validate quality - if poor, try ONE retry with stronger parameters
-            if not self._is_quality_summary(summary, text):
-                logger.warning("Poor quality summary detected, retrying ONCE with stronger params")
-                try:
-                    result = model(
-                        text,
-                        max_length=max_tokens,
-                        min_length=min_tokens,
-                        do_sample=False,         # Deterministic
-                        num_beams=6,             # More beams
-                        length_penalty=2.0,
-                        early_stopping=True,
-                        truncation=True,
-                        no_repeat_ngram_size=4,  # Stronger repetition prevention
-                        repetition_penalty=2.0   # Much stronger penalty
-                    )
-                    if isinstance(result, list) and "summary_text" in result[0]:
-                        retry_summary = result[0]["summary_text"].strip()
-                        retry_summary = retry_summary.replace(" . ", ". ").replace(" , ", ", ")
-                        
-                        # Only use retry if it's actually better
-                        if self._is_quality_summary(retry_summary, text):
-                            logger.info("Retry produced better quality summary")
-                            return retry_summary
-                        else:
-                            logger.warning("Retry also failed quality check, using original")
-                except Exception as e:
-                    logger.error(f"Retry failed: {e}, using original summary")
-            
-            return summary
-        return str(result).strip()
+        
+        # Handle different output formats (BART vs T5)
+        if isinstance(result, list) and len(result) > 0:
+            if "summary_text" in result[0]:
+                summary = result[0]["summary_text"].strip()
+            elif "generated_text" in result[0]:
+                summary = result[0]["generated_text"].strip()
+            else:
+                summary = str(result[0]).strip()
+        else:
+            summary = str(result).strip()
+        
+        # Clean up common artifacts
+        summary = summary.replace(" . ", ". ").replace(" , ", ", ")
+        
+        # Skip quality retry for speed - just return the summary
+        # Quality validation disabled for faster processing
+        return summary
 
-    def _chunk_text(self, text: str, size: int = 1200, overlap: int = 150) -> List[str]:
+    def _chunk_text(self, text: str, size: int = 800, overlap: int = 100) -> List[str]:
+        """Chunk text into smaller pieces for processing"""
         words = text.split()
-        if len(words) <= size:
+        word_count = len(words)
+        
+        # If text is small enough, return as is
+        if word_count <= size:
             return [text]
+        
+        # For very large texts, use optimized chunking for speed
+        if word_count > 3000:
+            size = min(1000, size)
+            overlap = max(50, overlap // 2)
+            logger.info(f"Large text detected ({word_count} words), using optimized chunking: size={size}, overlap={overlap}")
+        
         chunks = []
         step = size - overlap
-        for i in range(0, len(words), step):
+        for i in range(0, word_count, step):
             chunk = " ".join(words[i:i + size])
             if len(chunk.split()) >= 8:
                 chunks.append(chunk)
+        
         return chunks or [text]
 
     # === Public Entry Points ===
@@ -168,11 +210,13 @@ class SummarizationService:
         chunks = self._chunk_text(text)
 
         if len(chunks) == 1:
-            return self._summarize_chunk(model, chunks[0], max_tok, min_tok)
+            summary = self._summarize_chunk(model, chunks[0], max_tok, min_tok)
+            return self._format_summary(summary)
 
         summaries = [self._summarize_chunk(model, c, max_tok, min_tok) for c in chunks]
         combined = " ".join(summaries)
-        return self._summarize_chunk(model, combined, max_tok, min_tok)
+        final_summary = self._summarize_chunk(model, combined, max_tok, min_tok)
+        return self._format_summary(final_summary)
 
     def summarize_document(self, text: str, summary_style: str = "detailed") -> str:
         model = model_manager.get_document_summarizer()
@@ -180,10 +224,13 @@ class SummarizationService:
         max_w, min_w = self._adjust_lengths(max_w, min_w, summary_style)
         max_tok, min_tok = self._to_tokens(max_w), self._to_tokens(min_w)
 
-        chunks = self._chunk_text(text, size=1600, overlap=180)
+        chunks = self._chunk_text(text, size=800, overlap=100)  # Use optimized chunk size
         summaries = [self._summarize_chunk(model, c, max_tok, min_tok) for c in chunks]
         combined = " ".join(summaries)
-        return self._summarize_chunk(model, combined, max_tok, min_tok)
+        final_summary = self._summarize_chunk(model, combined, max_tok, min_tok)
+        
+        # Apply formatting for clean output
+        return self._format_summary(final_summary)
 
     def summarize_url(self, text: str, summary_style: str = "detailed") -> str:
         model = model_manager.get_url_summarizer()
@@ -191,12 +238,14 @@ class SummarizationService:
         max_w, min_w = self._adjust_lengths(max_w, min_w, summary_style)
         max_tok, min_tok = self._to_tokens(max_w), self._to_tokens(min_w)
 
-        chunks = self._chunk_text(text, size=1200, overlap=150)
+        chunks = self._chunk_text(text, size=800, overlap=100)  # Use optimized chunk size
         if len(chunks) == 1:
-            return self._summarize_chunk(model, chunks[0], max_tok, min_tok)
+            summary = self._summarize_chunk(model, chunks[0], max_tok, min_tok)
+            return self._format_summary(summary)
         summaries = [self._summarize_chunk(model, c, max_tok, min_tok) for c in chunks]
         combined = " ".join(summaries)
-        return self._summarize_chunk(model, combined, max_tok, min_tok)
+        final_summary = self._summarize_chunk(model, combined, max_tok, min_tok)
+        return self._format_summary(final_summary)
 
     def summarize_youtube(self, text: str, summary_style: str = "detailed") -> str:
         model = model_manager.get_long_summarizer()
@@ -204,12 +253,14 @@ class SummarizationService:
         max_w, min_w = self._adjust_lengths(max_w, min_w, summary_style)
         max_tok, min_tok = self._to_tokens(max_w), self._to_tokens(min_w)
 
-        chunks = self._chunk_text(text, size=1500, overlap=180)
+        chunks = self._chunk_text(text, size=800, overlap=100)  # Use optimized chunk size
         if len(chunks) == 1:
-            return self._summarize_chunk(model, chunks[0], max_tok, min_tok)
+            summary = self._summarize_chunk(model, chunks[0], max_tok, min_tok)
+            return self._format_summary(summary)
         summaries = [self._summarize_chunk(model, c, max_tok, min_tok) for c in chunks]
         combined = " ".join(summaries)
-        return self._summarize_chunk(model, combined, max_tok, min_tok)
+        final_summary = self._summarize_chunk(model, combined, max_tok, min_tok)
+        return self._format_summary(final_summary)
 
     def summarize_multilingual(self, text: str, summary_style: str = "detailed") -> str:
         model = model_manager.get_multilingual_summarizer()
@@ -217,12 +268,14 @@ class SummarizationService:
         max_w, min_w = self._adjust_lengths(max_w, min_w, summary_style)
         max_tok, min_tok = self._to_tokens(max_w), self._to_tokens(min_w)
 
-        chunks = self._chunk_text(text, size=1000, overlap=120)
+        chunks = self._chunk_text(text, size=800, overlap=100)  # Use optimized chunk size
         if len(chunks) == 1:
-            return self._summarize_chunk(model, chunks[0], max_tok, min_tok)
+            summary = self._summarize_chunk(model, chunks[0], max_tok, min_tok)
+            return self._format_summary(summary)
         summaries = [self._summarize_chunk(model, c, max_tok, min_tok) for c in chunks]
         combined = " ".join(summaries)
-        return self._summarize_chunk(model, combined, max_tok, min_tok)
+        final_summary = self._summarize_chunk(model, combined, max_tok, min_tok)
+        return self._format_summary(final_summary)
 
     # === Utility Methods for Routes ===
     def calculate_compression_ratio(self, original: str, summary: str) -> float:

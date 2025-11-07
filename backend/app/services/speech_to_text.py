@@ -164,31 +164,31 @@ class SpeechToTextService:
         try:
             # Download audio
             temp_dir = tempfile.mkdtemp()
-            audio_file = os.path.join(temp_dir, f"{video_id}.mp3")
+            audio_file = os.path.join(temp_dir, video_id)  # No extension, let yt-dlp add it
             
             ydl_opts = {
-                'format': 'bestaudio/best',
+                'format': 'bestaudio[ext=m4a]/bestaudio[ext=webm]/bestaudio/best',
                 'outtmpl': audio_file,
                 'postprocessors': [{
                     'key': 'FFmpegExtractAudio',
                     'preferredcodec': 'mp3',
-                    'preferredquality': '192',
+                    'preferredquality': '128',
                 }],
-                'quiet': True,
-                'no_warnings': True,
+                'quiet': False,
+                'no_warnings': False,
                 'nocheckcertificate': True,
                 'geo_bypass': True,
+                'age_limit': None,
                 'extractor_args': {
                     'youtube': {
-                        'player_client': ['android'],
-                        'skip': ['dash', 'hls'],
+                        'player_client': ['android', 'web'],
+                        'skip': ['hls'],
                     }
                 },
                 'http_headers': {
-                    'User-Agent': 'com.google.android.youtube/17.36.4 (Linux; U; Android 12; GB) gzip',
+                    'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
                     'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
                     'Accept-Language': 'en-us,en;q=0.5',
-                    'Sec-Fetch-Mode': 'navigate',
                 },
             }
             
@@ -199,35 +199,32 @@ class SpeechToTextService:
             download_success = False
             last_error = None
             
-            # Try different player clients if first attempt fails
-            player_clients = [
-                ['android'],         # Android client (best for bypassing restrictions)
-                ['android', 'web'],  # Android + web fallback
-                ['ios'],             # iOS client
-            ]
-            
-            for attempt, clients in enumerate(player_clients, 1):
-                try:
-                    ydl_opts['extractor_args']['youtube']['player_client'] = clients
-                    logger.info(f"Download attempt {attempt}/3 using player clients: {clients}")
-                    
-                    await loop.run_in_executor(
-                        None,
-                        lambda opts=ydl_opts.copy(): yt_dlp.YoutubeDL(opts).download([url])
-                    )
-                    
-                    if os.path.exists(audio_file):
+            # Try with simplified approach first
+            try:
+                logger.info("Attempting audio download...")
+                await loop.run_in_executor(
+                    None,
+                    lambda: yt_dlp.YoutubeDL(ydl_opts).download([url])
+                )
+                
+                # Check for the downloaded file with various extensions
+                # yt-dlp adds .mp3 extension after FFmpeg processing
+                for ext in ['.mp3', '.m4a', '.webm', '.opus', '']:
+                    test_file = audio_file + ext
+                    if os.path.exists(test_file):
+                        audio_file = test_file
                         download_success = True
-                        logger.info(f"Audio download successful on attempt {attempt}")
+                        logger.info(f"Audio file found: {test_file}")
                         break
-                except Exception as e:
-                    last_error = str(e)
-                    logger.warning(f"Download attempt {attempt} failed: {last_error}")
-                    if attempt < len(player_clients):
-                        await asyncio.sleep(1)  # Wait before retry
+                
+                if not download_success:
+                    logger.warning(f"Audio file not found. Checked: {audio_file}.*")
+            except Exception as e:
+                last_error = str(e)
+                logger.warning(f"Download failed: {last_error}")
             
             if not download_success:
-                raise RuntimeError(f"Audio download failed after {len(player_clients)} attempts. Last error: {last_error}")
+                raise RuntimeError(f"Audio download failed. Error: {last_error}")
             
             # Transcribe with Whisper
             logger.info("Transcribing with Whisper")

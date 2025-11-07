@@ -112,6 +112,14 @@ class AnalysisService:
                 'end': 0
             }
     
+    def lightweight_analysis(self, text: str) -> Dict[str, Any]:
+        """Perform lightweight analysis (keywords and sentiment only, skip heavy topic modeling)"""
+        return {
+            'keywords': self.extract_keywords(text, top_k=5),
+            'topics': [],  # Skip topic modeling for speed
+            'sentiment': self.analyze_sentiment(text)
+        }
+    
     def full_analysis(self, text: str) -> Dict[str, Any]:
         """Perform complete analysis (keywords, topics, sentiment)"""
         return {
