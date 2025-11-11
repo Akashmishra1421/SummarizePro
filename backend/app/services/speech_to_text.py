@@ -11,7 +11,6 @@ import asyncio
 import subprocess
 import re
 from typing import Dict, Any, Optional
-from urllib.parse import urlparse, parse_qs
 
 logger = logging.getLogger(__name__)
 
@@ -20,6 +19,8 @@ class SpeechToTextService:
     
     def __init__(self):
         self.whisper_model = None
+        self.transcript_cache = {}  # Simple in-memory cache: video_id -> transcript_data
+        self.max_cache_size = 50  # Limit cache to 50 videos
     
     def is_youtube_url(self, url: str) -> bool:
         """Validate YouTube URL"""
@@ -30,10 +31,16 @@ class SpeechToTextService:
         return any(re.search(p, url, re.IGNORECASE) for p in patterns)
     
     async def extract_transcript(self, youtube_url: str) -> Dict[str, Any]:
-        """Extract transcript from YouTube video"""
+        """Extract transcript from YouTube video with caching"""
         try:
-            # Get video info
+            # Get video info first to extract video ID
             video_info = await self._get_video_info(youtube_url)
+            video_id = video_info['id']
+            
+            # Check cache first
+            if video_id in self.transcript_cache:
+                logger.info(f"✓ Using cached transcript for video {video_id}")
+                return self.transcript_cache[video_id]
             
             # Try to get captions first
             transcript = await self._get_captions(video_info)
@@ -41,16 +48,25 @@ class SpeechToTextService:
             # If no captions, transcribe audio with Whisper
             if not transcript:
                 logger.info("No captions found, using Whisper transcription")
-                transcript = await self._transcribe_audio(youtube_url, video_info['id'])
+                transcript = await self._transcribe_audio(youtube_url, video_id)
             
-            return {
+            result = {
                 'title': video_info['title'],
                 'transcript': transcript,
                 'duration': video_info['duration'],
-                'video_id': video_info['id'],
+                'video_id': video_id,
                 'url': youtube_url,
                 'word_count': len(transcript.split())
             }
+            
+            # Cache the result (with size limit)
+            if len(self.transcript_cache) >= self.max_cache_size:
+                # Remove oldest entry (FIFO)
+                oldest_key = next(iter(self.transcript_cache))
+                del self.transcript_cache[oldest_key]
+            self.transcript_cache[video_id] = result
+            
+            return result
         except Exception as e:
             logger.error(f"Error extracting YouTube transcript: {str(e)}")
             raise
@@ -90,58 +106,124 @@ class SpeechToTextService:
         }
     
     async def _get_captions(self, video_info: Dict[str, Any]) -> Optional[str]:
-        """Try to get automatic captions with fallback"""
-        # Try multiple languages
-        languages = ['en', 'en-US', 'en-GB', 'en-IN']
-        
+        """Try to get automatic captions with aggressive fallback to avoid Whisper"""
+        # Try multiple languages - prioritize English variants, then any language
+        languages = ['en', 'en-US', 'en-GB', 'en-IN', 'en-AU', 'en-CA']
+
+        # First pass: Try English automatic captions (most common)
         for lang in languages:
-            # Check automatic captions
             if lang in video_info['captions']:
                 for caption in video_info['captions'][lang]:
-                    if caption.get('ext') == 'vtt':
+                    if caption.get('ext') in ['vtt', 'json3', 'srv1', 'srv2', 'srv3']:
                         transcript = await self._download_vtt(caption['url'])
-                        if transcript:
-                            logger.info(f"Successfully retrieved captions in {lang}")
+                        if transcript and len(transcript.split()) > 10:  # Lower threshold
+                            logger.info(f"✓ Retrieved automatic captions in {lang} ({len(transcript.split())} words)")
                             return transcript
-            
-            # Check manual subtitles
+
+        # Second pass: Try English manual subtitles
+        for lang in languages:
             if lang in video_info['subtitles']:
                 for subtitle in video_info['subtitles'][lang]:
-                    if subtitle.get('ext') == 'vtt':
+                    if subtitle.get('ext') in ['vtt', 'json3', 'srv1', 'srv2', 'srv3']:
                         transcript = await self._download_vtt(subtitle['url'])
-                        if transcript:
-                            logger.info(f"Successfully retrieved subtitles in {lang}")
+                        if transcript and len(transcript.split()) > 10:
+                            logger.info(f"✓ Retrieved manual subtitles in {lang} ({len(transcript.split())} words)")
                             return transcript
-        
-        logger.warning("No captions found in any language")
+
+        # Third pass: Try ALL available automatic captions in any language
+        logger.info("No English captions found, trying all available languages")
+        for lang in video_info['captions'].keys():
+            for caption in video_info['captions'][lang]:
+                if caption.get('ext') in ['vtt', 'json3', 'srv1', 'srv2', 'srv3']:
+                    transcript = await self._download_vtt(caption['url'])
+                    if transcript and len(transcript.split()) > 10:
+                        logger.info(f"✓ Retrieved captions in {lang} ({len(transcript.split())} words)")
+                        return transcript
+
+        # Fourth pass: Try ALL available manual subtitles
+        for lang in video_info['subtitles'].keys():
+            for subtitle in video_info['subtitles'][lang]:
+                if subtitle.get('ext') in ['vtt', 'json3', 'srv1', 'srv2', 'srv3']:
+                    transcript = await self._download_vtt(subtitle['url'])
+                    if transcript and len(transcript.split()) > 10:
+                        logger.info(f"✓ Retrieved subtitles in {lang} ({len(transcript.split())} words)")
+                        return transcript
+
+        logger.warning("⚠ No captions found in any language - will use Whisper (slow)")
         return None
     
     async def _download_vtt(self, url: str) -> str:
-        """Download and parse VTT captions"""
+        """Download and parse VTT/JSON captions with improved parsing"""
         try:
             import requests
-            response = requests.get(url, timeout=30)
+            import json
+            
+            response = requests.get(url, timeout=15)  # Reduced timeout
             response.raise_for_status()
             
-            # Parse VTT
+            # Check if it's JSON format (YouTube's json3 format)
+            if 'json' in url.lower() or url.endswith('json3'):
+                try:
+                    data = json.loads(response.text)
+                    # Extract text from JSON events
+                    transcript_lines = []
+                    if 'events' in data:
+                        for event in data['events']:
+                            if 'segs' in event:
+                                for seg in event['segs']:
+                                    if 'utf8' in seg:
+                                        transcript_lines.append(seg['utf8'])
+                    transcript = ' '.join(transcript_lines)
+                    if transcript:
+                        logger.info(f"Parsed JSON transcript: {len(transcript.split())} words")
+                        return transcript
+                except:
+                    pass  # Fall through to VTT parsing
+
+            # Parse VTT format
             lines = response.text.split('\n')
             transcript_lines = []
-            
+            in_note = False
+            seen_lines = set()  # Deduplicate repeated captions
+
             for line in lines:
                 line = line.strip()
-                if (line and 
-                    not line.startswith('WEBVTT') and 
-                    not line.startswith('NOTE') and 
-                    '-->' not in line and 
-                    not line.isdigit()):
-                    # Remove HTML tags
-                    clean_line = re.sub(r'<[^>]+>', '', line)
-                    if clean_line:
-                        transcript_lines.append(clean_line)
-            
-            return ' '.join(transcript_lines)
+
+                # Skip header and metadata
+                if line.startswith('WEBVTT') or line.startswith('Kind:') or line.startswith('Language:'):
+                    continue
+                if line.startswith('NOTE'):
+                    in_note = True
+                    continue
+                if in_note:
+                    if not line:
+                        in_note = False
+                    continue
+
+                # Skip timestamp lines and cue identifiers
+                if '-->' in line or line.isdigit():
+                    continue
+
+                # Skip empty lines
+                if not line:
+                    continue
+
+                # Remove HTML tags, styling, and voice tags
+                clean_line = re.sub(r'<[^>]+>', '', line)
+                clean_line = re.sub(r'\[.*?\]', '', clean_line)  # Remove [Music], [Applause], etc.
+                clean_line = clean_line.strip()
+
+                # Deduplicate and add
+                if clean_line and clean_line not in seen_lines:
+                    seen_lines.add(clean_line)
+                    transcript_lines.append(clean_line)
+
+            transcript = ' '.join(transcript_lines)
+            if transcript:
+                logger.info(f"Parsed VTT transcript: {len(transcript.split())} words")
+            return transcript
         except Exception as e:
-            logger.error(f"Error downloading VTT: {str(e)}")
+            logger.debug(f"Error downloading captions from {url[:50]}...: {str(e)}")
             return ""
     
     async def _transcribe_audio(self, url: str, video_id: str) -> str:

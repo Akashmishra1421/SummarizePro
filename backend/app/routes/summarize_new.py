@@ -69,6 +69,7 @@ async def summarize_text_endpoint(request: TextSummarizeRequest):
         summary = summarizer.summarize_text(
             request.text,
             summary_style=request.summary_style,
+            summary_type=request.summary_type,
             custom_prompt=request.custom_prompt
         )
         
@@ -104,6 +105,7 @@ async def summarize_text_endpoint(request: TextSummarizeRequest):
 async def summarize_document_endpoint(
     files: List[UploadFile] = File(...),
     summary_style: str = Form("comprehensive"),
+    summary_type: str = Form("comprehensive"),
     custom_prompt: Optional[str] = Form(None)
 ):
     """Summarize documents (PDF, DOCX, TXT) using BART-Large-CNN"""
@@ -155,7 +157,8 @@ async def summarize_document_endpoint(
         logger.info(f"Using BART-Large-CNN for document summarization")
         summary = summarizer.summarize_document(
             combined_text,
-            summary_style=summary_style
+            summary_style=summary_style,
+            summary_type=summary_type
         )
         logger.info(f"Document summary generated: {len(summary.split())} words")
         
@@ -218,7 +221,8 @@ async def summarize_url_endpoint(request: URLSummarizeRequest):
         # Step 2: Summarization
         summary_text = summarizer.summarize_url(
             url_content['content'],
-            summary_style=request.summary_style
+            summary_style=request.summary_style,
+            summary_type=request.summary_type
         )
         
         # Step 3: Full Analysis (with GPU, we can afford full analysis)
@@ -284,7 +288,8 @@ async def summarize_youtube_endpoint(request: YoutubeSummarizeRequest):
         # Step 2: Summarization
         summary_text = summarizer.summarize_youtube(
             youtube_content['transcript'],
-            summary_style=request.summary_style
+            summary_style=request.summary_style,
+            summary_type=request.summary_type
         )
         
         # Step 3: Analysis
@@ -333,7 +338,8 @@ async def summarize_multilingual_endpoint(request: TextSummarizeRequest):
         # Step 2: Summarization
         summary_text = summarizer.summarize_multilingual(
             preprocessed['text'],
-            summary_style=request.summary_style
+            summary_style=request.summary_style,
+            summary_type=request.summary_type
         )
         
         # Step 3: Analysis

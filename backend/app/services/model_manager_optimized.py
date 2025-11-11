@@ -194,12 +194,15 @@ class OptimizedModelManager:
         """Long-T5-TGlobal for YouTube/audio transcripts (ROUGE-1: 0.467, ROUGE-2: 0.238)"""
         model_name = "google/long-t5-tglobal-base"  # Best for long content
         if model_name not in self.models:
+            logger.info(f"Loading Long-T5-TGlobal-Base for YouTube summarization...")
             self._manage_memory(model_name)
             self.models[model_name] = self._load_model_with_fallback(
                 model_name,
                 "summarization",
                 fallback_model="google/long-t5-local-base"
             )
+        else:
+            logger.info(f"Using cached Long-T5-TGlobal-Base model")
         return self.models[model_name]
     
     def get_multilingual_summarizer(self):
