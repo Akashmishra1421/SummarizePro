@@ -149,24 +149,33 @@ export const qaAPI = {
 export const exportAPI = {
   // Export as TXT
   exportTxt: async (data) => {
-    const response = await apiClient.post('/export/txt', data, {
-      responseType: 'blob',
+    const response = await apiClient.post('/export/txt', {
+      ...data,
+      format: 'txt'
+    }, {
+      responseType: 'blob'
     })
     return response
   },
   
   // Export as DOCX
   exportDocx: async (data) => {
-    const response = await apiClient.post('/export/docx', data, {
-      responseType: 'blob',
+    const response = await apiClient.post('/export/docx', {
+      ...data,
+      format: 'docx'
+    }, {
+      responseType: 'blob'
     })
     return response
   },
   
   // Export as PDF
   exportPdf: async (data) => {
-    const response = await apiClient.post('/export/pdf', data, {
-      responseType: 'blob',
+    const response = await apiClient.post('/export/pdf', {
+      ...data,
+      format: 'pdf'
+    }, {
+      responseType: 'blob'
     })
     return response
   },

@@ -5,6 +5,7 @@ Handles document export and text-to-speech functionality
 
 from fastapi import APIRouter, HTTPException, Response
 from fastapi.responses import FileResponse
+from starlette.background import BackgroundTask
 from pydantic import BaseModel
 from typing import Optional, Dict, Any
 import logging
@@ -53,21 +54,8 @@ async def export_txt(request: ExportRequest):
         
         # Create temporary file
         with tempfile.NamedTemporaryFile(mode='w', suffix='.txt', delete=False, encoding='utf-8') as temp_file:
-            # Write header
-            temp_file.write(f"{request.title}\n")
-            temp_file.write("=" * len(request.title) + "\n\n")
-            
-            # Write metadata if available
-            if request.metadata:
-                temp_file.write("METADATA:\n")
-                for key, value in request.metadata.items():
-                    temp_file.write(f"{key.replace('_', ' ').title()}: {value}\n")
-                temp_file.write("\n")
-            
-            # Write main content
-            temp_file.write("CONTENT:\n")
+            # Write only the content
             temp_file.write(request.content)
-            
             temp_file_path = temp_file.name
         
         # Return file
@@ -76,7 +64,7 @@ async def export_txt(request: ExportRequest):
             path=temp_file_path,
             filename=filename,
             media_type='text/plain',
-            background=lambda: os.unlink(temp_file_path)  # Clean up after sending
+            background=BackgroundTask(os.unlink, temp_file_path)  # Clean up after sending
         )
         
     except HTTPException:
@@ -101,35 +89,8 @@ async def export_docx(request: ExportRequest):
         # Create DOCX document
         doc = Document()
         
-        # Add title
-        title = doc.add_heading(request.title, 0)
-        title.alignment = 1  # Center alignment
-        
-        # Add metadata table if available
-        if request.metadata:
-            doc.add_heading('Summary Information', level=1)
-            
-            # Create metadata table
-            table = doc.add_table(rows=1, cols=2)
-            table.style = 'Table Grid'
-            
-            # Header row
-            hdr_cells = table.rows[0].cells
-            hdr_cells[0].text = 'Property'
-            hdr_cells[1].text = 'Value'
-            
-            # Add metadata rows
-            for key, value in request.metadata.items():
-                row_cells = table.add_row().cells
-                row_cells[0].text = key.replace('_', ' ').title()
-                row_cells[1].text = str(value)
-            
-            doc.add_page_break()
-        
-        # Add main content
-        doc.add_heading('Summary', level=1)
-        
-        # Split content into paragraphs
+        # Add content directly without any headers or metadata
+        # Split content into paragraphs and add them
         paragraphs = request.content.split('\n\n')
         for paragraph in paragraphs:
             if paragraph.strip():
@@ -144,7 +105,7 @@ async def export_docx(request: ExportRequest):
             path=temp_file_path,
             filename=filename,
             media_type='application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-            background=lambda: os.unlink(temp_file_path)
+            background=BackgroundTask(os.unlink, temp_file_path)
         )
         
     except HTTPException:
@@ -166,82 +127,39 @@ async def export_pdf(request: ExportRequest):
         with tempfile.NamedTemporaryFile(suffix='.pdf', delete=False) as temp_file:
             temp_file_path = temp_file.name
         
-        # Create PDF document
+        # Create PDF document with smaller margins for more content space
         doc = SimpleDocTemplate(
             temp_file_path,
             pagesize=A4,
-            rightMargin=72,
-            leftMargin=72,
-            topMargin=72,
-            bottomMargin=18
+            rightMargin=36,
+            leftMargin=36,
+            topMargin=36,
+            bottomMargin=36
         )
         
         # Get styles
         styles = getSampleStyleSheet()
         
-        # Create custom styles
-        title_style = ParagraphStyle(
-            'CustomTitle',
-            parent=styles['Heading1'],
-            fontSize=24,
-            spaceAfter=30,
-            alignment=1  # Center
+        # Create a clean, simple style for the content
+        content_style = ParagraphStyle(
+            'ContentStyle',
+            parent=styles['Normal'],
+            fontSize=11,
+            leading=14,
+            spaceAfter=6
         )
         
-        heading_style = ParagraphStyle(
-            'CustomHeading',
-            parent=styles['Heading2'],
-            fontSize=16,
-            spaceAfter=12,
-            textColor=colors.darkblue
-        )
+        # Build document content - just the summary, no metadata or headers
+        content = []
         
-        # Build document content
-        story = []
-        
-        # Add title
-        story.append(Paragraph(request.title, title_style))
-        story.append(Spacer(1, 12))
-        
-        # Add metadata table if available
-        if request.metadata:
-            story.append(Paragraph("Summary Information", heading_style))
-            
-            # Create metadata table
-            table_data = [['Property', 'Value']]
-            for key, value in request.metadata.items():
-                table_data.append([
-                    key.replace('_', ' ').title(),
-                    str(value)
-                ])
-            
-            table = Table(table_data, colWidths=[2.5*inch, 3.5*inch])
-            table.setStyle(TableStyle([
-                ('BACKGROUND', (0, 0), (-1, 0), colors.grey),
-                ('TEXTCOLOR', (0, 0), (-1, 0), colors.whitesmoke),
-                ('ALIGN', (0, 0), (-1, -1), 'LEFT'),
-                ('FONTNAME', (0, 0), (-1, 0), 'Helvetica-Bold'),
-                ('FONTSIZE', (0, 0), (-1, 0), 12),
-                ('BOTTOMPADDING', (0, 0), (-1, 0), 12),
-                ('BACKGROUND', (0, 1), (-1, -1), colors.beige),
-                ('GRID', (0, 0), (-1, -1), 1, colors.black)
-            ]))
-            
-            story.append(table)
-            story.append(Spacer(1, 20))
-        
-        # Add main content
-        story.append(Paragraph("Summary", heading_style))
-        
-        # Split content into paragraphs
-        paragraphs = request.content.split('\n\n')
-        for paragraph in paragraphs:
+        # Add main content directly
+        for paragraph in request.content.split('\n\n'):
             if paragraph.strip():
-                story.append(Paragraph(paragraph.strip(), styles['Normal']))
-                story.append(Spacer(1, 12))
+                content.append(Paragraph(paragraph.strip(), content_style))
+                content.append(Spacer(1, 8))
         
         # Build PDF
-        doc.build(story)
+        doc.build(content)
         
         # Return file
         filename = f"{request.title.replace(' ', '_')}.pdf"
@@ -249,7 +167,7 @@ async def export_pdf(request: ExportRequest):
             path=temp_file_path,
             filename=filename,
             media_type='application/pdf',
-            background=lambda: os.unlink(temp_file_path)
+            background=BackgroundTask(os.unlink, temp_file_path)
         )
         
     except HTTPException:
@@ -289,20 +207,12 @@ async def generate_tts(request: TTSRequest):
             if not os.path.exists(temp_file_path) or os.path.getsize(temp_file_path) == 0:
                 raise Exception("TTS file generation failed")
             
-            # Define cleanup function
-            def cleanup_file():
-                try:
-                    if os.path.exists(temp_file_path):
-                        os.unlink(temp_file_path)
-                except Exception:
-                    pass  # Ignore cleanup errors
-            
             # Return audio file
             return FileResponse(
                 path=temp_file_path,
                 filename="summary_audio.mp3",
                 media_type='audio/mpeg',
-                background=cleanup_file
+                background=BackgroundTask(os.unlink, temp_file_path)
             )
             
         except Exception as gtts_error:
@@ -321,20 +231,12 @@ async def generate_tts(request: TTSRequest):
                 engine.runAndWait()
                 
                 wav_path = temp_file_path.replace('.mp3', '.wav')
-                
-                # Define cleanup function for WAV file
-                def cleanup_wav_file():
-                    try:
-                        if os.path.exists(wav_path):
-                            os.unlink(wav_path)
-                    except Exception:
-                        pass  # Ignore cleanup errors
-                
+
                 return FileResponse(
                     path=wav_path,
                     filename="summary_audio.wav",
                     media_type='audio/wav',
-                    background=cleanup_wav_file
+                    background=BackgroundTask(os.unlink, wav_path)
                 )
                 
             except Exception as pyttsx3_error:
